@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:drift/native.dart' as drift_native;
@@ -156,6 +157,60 @@ void main() {
         item.toJson(),
       ], onConflict: anyNamed('onConflict')),
     ).called(1);
+  });
+
+  test('Items that fail to upload are retried', () async {
+    final syncManager = SyncManager(
+      localDatabase: testDb,
+      supabaseClient: mockSupabaseClient,
+      syncInterval: const Duration(milliseconds: 1),
+    );
+
+    syncManager.registerSyncable<Item>(
+      backendTable: itemsTable,
+      fromJson: Item.fromJson,
+      companionConstructor: ItemsCompanion.new,
+    );
+
+    // The first upload fails (e.g. because the device is offline)
+    int nUploadAttempts = 0;
+    when(mockHttpClient.send(any)).thenAnswer((invocation) async {
+      final request = invocation.positionalArguments.single as BaseRequest;
+      if (request.method == 'POST') {
+        nUploadAttempts++;
+        if (nUploadAttempts == 1) throw const SocketException('offline');
+      }
+      return StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode([]))),
+        200,
+        request: request,
+      );
+    });
+
+    final userId = const Uuid().v4();
+
+    syncManager.enableSync();
+    syncManager.setUserId(userId);
+
+    await testDb
+        .into(testDb.items)
+        .insert(
+          ItemsCompanion(
+            userId: drift.Value(userId),
+            updatedAt: drift.Value(DateTime.now()),
+            deleted: const drift.Value(false),
+            name: const drift.Value('Test Item'),
+          ),
+        );
+
+    await waitForFunctionToPass(() async {
+      expect(nUploadAttempts, greaterThanOrEqualTo(1));
+    });
+
+    // No further local changes: the item must still reach the backend
+    await waitForFunctionToPass(() async {
+      expect(syncManager.nSyncedToBackend(Item), 1);
+    });
   });
 
   test(
