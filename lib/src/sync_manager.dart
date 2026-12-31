@@ -592,12 +592,21 @@ class SyncManager<T extends SyncableDatabase> {
 
       assert(!outgoing.any((s) => s.userId?.isEmpty ?? true));
 
-      await _supabaseClient
-          .from(backendTable)
-          .upsert(
-            outgoing.map((x) => x.toJson()).toList(),
-            onConflict: '$idKey,$userIdKey',
-          );
+      try {
+        await _supabaseClient
+            .from(backendTable)
+            .upsert(
+              outgoing.map((x) => x.toJson()).toList(),
+              onConflict: '$idKey,$userIdKey',
+            );
+      } catch (_) {
+        // Put the items back so they are retried in the next loop iteration,
+        // unless a newer version was queued in the meantime.
+        for (final item in outgoing) {
+          outQueue.putIfAbsent(item.id, () => item);
+        }
+        rethrow;
+      }
 
       sentItems.addAll(outgoing);
 
