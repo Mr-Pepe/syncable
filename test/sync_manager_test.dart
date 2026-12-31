@@ -211,6 +211,47 @@ void main() {
     },
   );
 
+  test('Backend subscription follows a change of user ID', () {
+    final realtimeChannel = MockRealtimeChannel();
+    when(mockSupabaseClient.channel(any)).thenReturn(realtimeChannel);
+
+    final syncManager = SyncManager<TestDatabase>(
+      localDatabase: testDb,
+      supabaseClient: mockSupabaseClient,
+      syncInterval: const Duration(milliseconds: 1),
+    );
+
+    syncManager.registerSyncable<Item>(
+      backendTable: itemsTable,
+      fromJson: Item.fromJson,
+      companionConstructor: ItemsCompanion.new,
+    );
+
+    final userA = const Uuid().v4();
+    final userB = const Uuid().v4();
+
+    syncManager.setUserId(userA);
+    syncManager.enableSync();
+    expect(syncManager.isSubscribedToBackend, isTrue);
+
+    // Switch directly to another user without clearing the user ID first
+    syncManager.setUserId(userB);
+    expect(syncManager.isSubscribedToBackend, isTrue);
+
+    final filters = verify(
+      realtimeChannel.onPostgresChanges(
+        schema: anyNamed('schema'),
+        table: anyNamed('table'),
+        event: anyNamed('event'),
+        callback: anyNamed('callback'),
+        filter: captureAnyNamed('filter'),
+      ),
+    ).captured.cast<PostgresChangeFilter>();
+
+    expect(filters.map((f) => f.value), [userA, userB]);
+    verify(realtimeChannel.unsubscribe()).called(1);
+  });
+
   test(
     'Skips explicit sync to backend if unnecessary due to sync timestamps',
     () async {

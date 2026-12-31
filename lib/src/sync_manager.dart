@@ -168,6 +168,9 @@ class SyncManager<T extends SyncableDatabase> {
   RealtimeChannel? _backendSubscription;
   bool get isSubscribedToBackend => _backendSubscription != null;
 
+  /// The user ID that [_backendSubscription] filters on.
+  String? _backendSubscriptionUserId;
+
   /// The number of items of type [syncable] that have been synced to the
   /// backend.
   int nSyncedToBackend(Type syncable) => _nSyncedToBackend[syncable] ??= 0;
@@ -382,10 +385,16 @@ class SyncManager<T extends SyncableDatabase> {
     }
 
     if (_backendSubscription != null) {
-      return;
+      if (_backendSubscriptionUserId == _userId) return;
+
+      // The user ID changed, so the existing subscription filters on the
+      // wrong user.
+      _backendSubscription?.unsubscribe();
+      _backendSubscription = null;
     }
 
     _backendSubscription = _supabaseClient.channel('backend_changes');
+    _backendSubscriptionUserId = _userId;
 
     for (final syncable in _syncables) {
       _backendSubscription?.onPostgresChanges(
